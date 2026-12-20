@@ -296,7 +296,7 @@ var S = {
   label:"Week 1", owner:"", firstDate:todayIso(),
   days:[], editDayId:null, editCustId:null, previewIndex:0,
   notice:"", exporting:false, showSettings:false, confirmDeleteDay:null, editDateDayId:null,
-  setupFormat:"new_member", photoTarget:0
+  setupFormat:"new_member", photoTarget:0, confirmStartNew:false
 };
 function allCustomers(){ var out=[]; S.days.forEach(function(d){ out=out.concat(d.customers); }); return out; }
 function nextDate(){
@@ -314,6 +314,7 @@ function findCust(day,id){ return day.customers.filter(function(c){return c.id==
 
 function startReport(){
   if(!S.firstDate){ S.notice="Atur hari pertama dulu ya."; render(); return; }
+  S.confirmStartNew=false;
   S.days=[newDay(S.firstDate)];
   S.view="week";
   S.notice="Hari pertama "+dateLong(S.firstDate)+" siap — 5 slide customer. Hari berikutnya tinggal tekan Tambah Hari.";
@@ -993,7 +994,7 @@ function loadDraftFile(file){
         while(day.customers.length<5) day.customers.push(emptyCustomer(day.customers.length+1));
         return day;
       });
-      S.firstDate=S.days[0].date; S.view="week";
+      S.firstDate=S.days[0].date; S.view="week"; S.confirmStartNew=false;
       S.notice="Draft dibuka: "+S.label+", "+S.days.length+" hari, "+totalSlides()+" slide.";
     }catch(e){ S.notice="Draft gagal dibuka: "+(e&&e.message?e.message:"file tidak terbaca."); }
     render(); window.scrollTo(0,0);
@@ -1028,12 +1029,36 @@ function renderSetup(){
   if(S.setupFormat==="reactive"){ sample.avgSales="50 Mio/Month"; sample.top5Dry=TOP5_REA.slice();
     sample.feedback="Berminat berbelanja dan mengorder."; sample.previsit="No buying in the last 8 months";
     sample.whereBuy=[{place:"SR",freq:"3x/Wk"},{place:"tiktok",freq:"1x/Wk"},{place:"",freq:""}]; }
+  var hasReport=S.days.length>0;
+  var filledNow=allCustomers().filter(isFilled).length;
+  var continueHtml=hasReport
+    ? '<section class="card stack" aria-label="Lanjutkan laporan yang sedang dibuat">'
+      +'<h2>Laporan yang sedang kamu buat</h2>'
+      +'<p class="dim small"><b>'+esc(S.label)+'</b> • Periode: '
+      +esc(periodLabel(S.days.map(function(d){return d.date;})))
+      +' • '+S.days.length+' hari • '+filledNow+'/'+allCustomers().length
+      +' customer terisi • '+totalSlides()+' slide.</p>'
+      +'<p class="dim small">Balik ke halaman awal <b>tidak menghapus isian</b>. '
+      +'Isian hanya hilang kalau kamu mulai laporan baru, membuka draft lain, '
+      +'atau menutup/refresh halaman sebelum Download Draft.</p>'
+      +'<button type="button" class="btn btn-blue" data-act="continue-report" '
+      +'style="font-size:17px;padding:14px">Lanjutkan laporan ini ›</button>'
+      +'</section>'
+    : "";
   var html=noticeHtml()
   +'<h1>Customer Visit Report</h1>'
-  +'<p class="dim">Buat laporan visit SE langsung dari HP, tanpa buka PowerPoint. '
-  +'Format slide-nya sama seperti file PPT laporanmu, ada pilihan <b>New Member</b> dan <b>Reactive</b> per customer.</p>'
+  +'<p class="dim">Ini <b>halaman awal</b>: tempat <b>mulai laporan baru</b> '
+  +'(atur hari pertama + nama di cover) atau <b>membuka draft</b> yang pernah kamu download. '
+  +'Sesudah mulai, kamu pindah ke halaman laporan untuk tambah hari dan isi customer; '
+  +'tombol <b>‹ Halaman awal</b> di sana membawamu balik ke sini tanpa menghapus isian.</p>'
+  +'<p class="dim" style="margin-top:8px">Format slide-nya sama seperti file PPT laporanmu, '
+  +'ada pilihan <b>New Member</b> dan <b>Reactive</b> per customer, langsung dari HP tanpa buka PowerPoint.</p>'
   +'<div class="stack-lg" style="margin-top:18px">'
+  +continueHtml
   +'<section class="card stack" aria-label="Mulai laporan">'
+  +(hasReport?'<h2>Mulai laporan baru</h2><p class="dim small">Isi di bawah ini hanya kalau mau '
+      +'membuat laporan lain dari awal. Laporan yang sedang kamu buat akan dibuang, '
+      +'jadi Download Draft dulu kalau masih mau menyimpannya.</p>':"")
   +'<div class="step"><div class="stepnum">1</div><div class="grow"><h2>Atur hari pertama</h2>'
   +'<p class="dim small">Pilih tanggal visit pertama. Otomatis dibuatkan slide pembatas tanggal + 5 slide customer.</p></div></div>'
   +fieldHtml("Hari pertama",'<input class="inp" type="date" id="firstDate" aria-label="Atur hari pertama" value="'+esc(S.firstDate)+'">')
@@ -1046,7 +1071,17 @@ function renderSetup(){
   +fieldHtml("Nama kamu – store",inpHtml("owner",S.owner,'aria-label="Nama di cover" placeholder="NAMA KAMU – Store 001"'))
   +"</div>"
   +'<button type="button" class="btn btn-red" data-act="start" style="font-size:18px;padding:15px">'
-  +'Mulai — buat hari pertama (5 slide)</button>'
+  +(hasReport?'Mulai laporan baru — buat hari pertama (5 slide)'
+             :'Mulai — buat hari pertama (5 slide)')+'</button>'
+  +(hasReport&&S.confirmStartNew
+    ? '<div class="confirm" id="confirmStartNew" style="margin-bottom:0">'
+      +'<p class="small" style="font-weight:700">Buang isian '+esc(S.label)
+      +' ('+S.days.length+' hari, '+filledNow+' customer terisi) dan mulai laporan baru?</p>'
+      +'<div class="grid2" style="margin-top:10px">'
+      +'<button type="button" class="btn" data-act="cancel-start-new">Batal</button>'
+      +'<button type="button" class="btn btn-red" data-act="confirm-start-new">Ya, mulai baru</button>'
+      +'</div></div>'
+    : "")
   +'<p class="tiny dim">Sesudah itu, hari berikutnya cukup tekan <b>Tambah Hari</b>: tanggalnya lanjut sendiri '
   +'(mis. 7 Desember → 8 Desember) dan langsung nambah 5 slide customer. '
   +'Kalau tanggalnya loncat (mis. 1, 2, lalu 4), ada opsi <b>Pilih tanggal lain</b> di dekat tombol Tambah Hari.</p>'
@@ -1149,6 +1184,12 @@ function renderWeek(){
   var all=allCustomers(), filled=all.filter(isFilled).length;
   var period=periodLabel(S.days.map(function(d){return d.date;}));
   var html=noticeHtml()
+  +'<div class="row" style="margin-bottom:10px">'
+  +'<button type="button" class="btn-ghost" data-act="back-setup" '
+  +'aria-label="Kembali ke halaman awal, isian laporan tidak hilang" '
+  +'style="font-weight:800;font-size:16px">‹ Halaman awal</button>'
+  +'<span class="tiny dim" style="margin-left:auto;text-align:right">'
+  +'Mulai baru / buka draft<br>isian di sini tidak hilang</span></div>'
   +slideHtml({kind:"cover"})
   +'<div class="row" style="margin-top:14px"><div class="grow"><h1 style="margin:0">'+esc(S.label)+"</h1>"
   +'<p class="dim small">Periode: '+esc(period)+" • "+S.days.length+" hari • "
@@ -1248,7 +1289,7 @@ function renderEdit(){
   var day=e.day, c=e.c;
   var fbTemplates=c.format==="reactive"?FB_REACTIVE:(c.register==="REFUSE"?FB_REFUSE:FB_MEMBER);
   var html=noticeHtml()
-  +'<button type="button" class="btn-ghost" data-act="back-week">‹ '+esc(S.label)+"</button>"
+  +'<button type="button" class="btn-ghost" data-act="back-week" style="font-weight:800">‹ Kembali — '+esc(S.label)+"</button>"
   +"<h1>Customer "+c.slot+" — "+esc(dateLong(day.date))+"</h1>"
   +segHtml("format",c.format,[["new_member","New Member"],["reactive","Reactive"]])
   +'<p class="tiny dim" style="margin-top:6px">'
@@ -1559,7 +1600,7 @@ function renderPreview(){
   if(S.previewIndex<0) S.previewIndex=0;
   var slide=slides[S.previewIndex];
   var html=noticeHtml()
-  +'<button type="button" class="btn-ghost" data-act="back-week">‹ '+esc(S.label)+"</button>"
+  +'<button type="button" class="btn-ghost" data-act="back-week" style="font-weight:800">‹ Kembali — '+esc(S.label)+"</button>"
   +"<h1>Preview slide</h1>"
   +'<p class="dim small">Geser kiri/kanan di slide atau pakai tombol panah. Di HP slide ditampilkan '
   +'utuh diperkecil; hasil Export PPT sama persis seperti contoh file PPT-mu. Cubit layar untuk memperbesar.</p>'
@@ -1654,7 +1695,28 @@ document.addEventListener("click",function(ev){
   else if(act==="start"){
     var fd=document.getElementById("firstDate");
     if(fd) S.firstDate=fd.value;
+    if(S.days.length&&!S.confirmStartNew){
+      S.confirmStartNew=true; renderSetup();
+      var cf=document.getElementById("confirmStartNew");
+      if(cf) cf.scrollIntoView({behavior:"smooth",block:"center"});
+    }else startReport();
+  }
+  else if(act==="cancel-start-new"){ S.confirmStartNew=false; renderSetup(); }
+  else if(act==="confirm-start-new"){
+    var fd2=document.getElementById("firstDate");
+    if(fd2) S.firstDate=fd2.value;
     startReport();
+  }
+  else if(act==="back-setup"){
+    S.view="setup"; S.confirmStartNew=false;
+    S.notice="Kamu kembali ke halaman awal. Isian "+S.label
+      +" tidak hilang — tekan Lanjutkan laporan ini untuk balik mengisi, "
+      +"atau mulai laporan baru / buka draft di sini.";
+    render(); window.scrollTo(0,0);
+  }
+  else if(act==="continue-report"){
+    S.view="week"; S.confirmStartNew=false; S.notice="";
+    render(); window.scrollTo(0,0);
   }
   else if(act==="open-draft"){ document.getElementById("draftFile").click(); }
   else if(act==="add-day"){ addDay(); }
@@ -1703,7 +1765,7 @@ document.addEventListener("click",function(ev){
     renderWeek();
   }
   else if(act==="new-report"){
-    S.days=[]; S.view="setup"; S.showSettings=false; S.editDateDayId=null;
+    S.days=[]; S.view="setup"; S.showSettings=false; S.editDateDayId=null; S.confirmStartNew=false;
     S.notice="Mulai laporan baru. Atur hari pertama lagi ya.";
     render(); window.scrollTo(0,0);
   }
