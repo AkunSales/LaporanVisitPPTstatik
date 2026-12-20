@@ -123,6 +123,39 @@
   .slide .fbbox{width:100%;height:100%;border:1px solid #808080;background:#fff;
     padding:6px 9px 6px 23px;line-height:1.2}
   .slide .fbbox .fbtext{text-indent:-17px;white-space:pre-wrap;word-break:break-word}
+  /* ------- foto 1/2 + editor crop ------- */
+  .photoslots{display:grid;gap:12px}
+  .slotpreview{position:relative;width:100%;overflow:hidden;background:#fff;
+    border:1px solid var(--border);border-radius:12px}
+  .slotpreview img{position:absolute;max-width:none;display:block}
+  .slotempty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+    width:100%;height:100%;border:0;background:var(--surface2);color:var(--dim);
+    font-weight:800;font-size:15px;padding:14px;text-align:center}
+  .slotempty .sub{font-weight:600;font-size:12.5px}
+  .slotlabel{display:flex;align-items:center;gap:8px;font-weight:800;font-size:14px;margin-bottom:6px}
+  .slotlabel .sub{font-weight:600;color:var(--dim);font-size:12.5px}
+  .slotbtns{display:grid;grid-template-columns:1.4fr 1fr auto;gap:8px;margin-top:8px}
+  .crop-overlay{position:fixed;inset:0;z-index:60;background:rgba(10,10,14,.72);
+    display:flex;align-items:flex-end;justify-content:center}
+  .crop-sheet{background:var(--surface);color:var(--text);width:100%;max-width:640px;
+    max-height:100dvh;overflow-y:auto;border-radius:18px 18px 0 0;padding:16px 16px
+    calc(16px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
+  @media (min-width:700px){ .crop-overlay{align-items:center;padding:20px}
+    .crop-sheet{border-radius:18px} }
+  .crop-stage{position:relative;width:100%;margin:12px auto 0;overflow:hidden;background:#fff;
+    border:2px solid var(--red);border-radius:10px;touch-action:none;cursor:grab}
+  .crop-stage:active{cursor:grabbing}
+  .crop-stage img{position:absolute;max-width:none;display:block;pointer-events:none;user-select:none}
+  .crop-grid{position:absolute;inset:0;pointer-events:none;
+    background:
+      linear-gradient(to right,transparent calc(33.33% - .5px),rgba(255,255,255,.55) 33.33%,transparent calc(33.33% + .5px)),
+      linear-gradient(to right,transparent calc(66.66% - .5px),rgba(255,255,255,.55) 66.66%,transparent calc(66.66% + .5px)),
+      linear-gradient(to bottom,transparent calc(33.33% - .5px),rgba(255,255,255,.55) 33.33%,transparent calc(33.33% + .5px)),
+      linear-gradient(to bottom,transparent calc(66.66% - .5px),rgba(255,255,255,.55) 66.66%,transparent calc(66.66% + .5px))}
+  .crop-tools{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:12px}
+  .crop-zoom{display:flex;align-items:center;gap:10px;margin-top:12px;font-weight:800;font-size:14px}
+  .crop-zoom input{flex:1;accent-color:var(--red);min-height:44px}
+  .crop-zoom output{min-width:52px;text-align:right;font-variant-numeric:tabular-nums}
   @media (max-width:420px){ .grid2{grid-template-columns:1fr 1fr} h1{font-size:23px} }
   @media (prefers-reduced-motion:reduce){ *{transition:none!important} }
 </style>
@@ -130,6 +163,7 @@
 <body>
 <main id="app" aria-live="off"></main>
 <div id="bar"></div>
+<div id="cropRoot"></div>
 <input class="hiddenfile" type="file" id="draftFile" accept=".json,application/json" aria-label="Pilih file draft laporan" />
 <script>
 "use strict";
@@ -189,7 +223,11 @@ function emptyCustomer(slot){
     whereBuy:[0,1,2].map(function(){return {place:"",freq:""};}),
     historyMonths:["Jan","Feb","Mar","Apr","May","Jun"],
     historyRows:[0,1,2].map(function(){return ["","","","","","",""];}),
-    photo:null, photoW:0, photoH:0 };
+    /* photoMode 1 = satu foto memenuhi gabungan Picture 1+2;
+       photoMode 2 = foto pertama di Picture 1, kedua di Picture 2.
+       Tiap foto menyimpan aslinya + penyesuaian crop (fit/zoom/geser),
+       jadi crop bisa diatur ulang kapan pun tanpa kehilangan foto asli. */
+    photoMode:1, photos:[null,null] };
 }
 function newDay(date){
   return { id:uid++, date:date,
@@ -197,13 +235,68 @@ function newDay(date){
 }
 function isFilled(c){ return !!(c.name.trim()||c.bizName.trim()||c.cardNo.trim()); }
 
+/* ---------- foto: kotak, penyesuaian, geometri crop ----------
+   Kotak Picture di slide (inci): Picture 1 di y=1,42 dan Picture 2
+   di y=3,03, masing-masing 3,73 x 1,55. Mode 1 foto memakai
+   gabungannya: 3,73 x 3,16. */
+var PIC_X=6.69, PIC_W=3.73, PIC_H=1.55, PIC_Y=[1.42,3.03];
+function photoSlots(c){
+  if(c.photoMode===2) return [
+    {index:0,x:PIC_X,y:PIC_Y[0],w:PIC_W,h:PIC_H,label:"Picture 1",sub:"Tempat usaha customer"},
+    {index:1,x:PIC_X,y:PIC_Y[1],w:PIC_W,h:PIC_H,label:"Picture 2",sub:"Saat visit, bersama customer"}];
+  return [{index:0,x:PIC_X,y:PIC_Y[0],w:PIC_W,h:PIC_H*2+0.06,
+    label:"Picture 1+2",sub:"Satu foto memenuhi kedua kotak"}];
+}
+function validPhoto(p){
+  return !!(p&&typeof p.src==="string"
+    &&/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p.src)
+    &&+p.w>0&&+p.h>0);
+}
+function normPhoto(p){
+  if(!validPhoto(p)) return null;
+  function num(v,lo,hi,dflt){ v=+v; return isFinite(v)?Math.min(hi,Math.max(lo,v)):dflt; }
+  return {src:p.src,w:+p.w,h:+p.h,
+    fit:p.fit==="contain"?"contain":"cover",
+    zoom:num(p.zoom,0.5,3,1),panX:num(p.panX,-3,3,0),panY:num(p.panY,-3,3,0)};
+}
+/* Rapikan data foto customer (termasuk draft lama yang masih
+   memakai photo/photoW/photoH) ke bentuk photos[2]. */
+function ensurePhotos(c){
+  if(c.photoMode!==2) c.photoMode=1;
+  var arr=Array.isArray(c.photos)?c.photos:[];
+  c.photos=[normPhoto(arr[0]),normPhoto(arr[1])];
+  return c;
+}
+/* Rect foto (dalam satuan kotak bw x bh) sesudah auto-resize + crop.
+   cover: diperbesar sampai kotak penuh, sisanya terpotong (tidak gepeng).
+   contain: seluruh foto tampil, mungkin ada sisa ruang.
+   zoom mengalikan skala dasar; panX/panY menggeser dari tengah,
+   dibatasi supaya foto tidak lepas dari kotak. */
+function imgRect(photo,bw,bh,adj){
+  adj=adj||photo;
+  var base=adj.fit==="contain"
+    ? Math.min(bw/photo.w,bh/photo.h)
+    : Math.max(bw/photo.w,bh/photo.h);
+  var s=base*(adj.zoom||1), W=photo.w*s, H=photo.h*s;
+  var maxPanX=Math.abs(W-bw)/(2*bw), maxPanY=Math.abs(H-bh)/(2*bh);
+  var panX=Math.min(maxPanX,Math.max(-maxPanX,adj.panX||0));
+  var panY=Math.min(maxPanY,Math.max(-maxPanY,adj.panY||0));
+  return {W:W,H:H,dx:(bw-W)/2+panX*bw,dy:(bh-H)/2+panY*bh,panX:panX,panY:panY};
+}
+function photoImgHtml(photo,bw,bh,alt,adj){
+  var r=imgRect(photo,bw,bh,adj);
+  return '<img src="'+esc(photo.src)+'" alt="'+esc(alt||"")+'" draggable="false" style="position:absolute;max-width:none;'
+    +"width:"+(r.W/bw*100)+"%;height:"+(r.H/bh*100)
+    +"%;left:"+(r.dx/bw*100)+"%;top:"+(r.dy/bh*100)+'%">'
+}
+
 /* ---------- state ---------- */
 var S = {
   view:"setup",            // setup | week | edit | preview
   label:"Week 1", owner:"", firstDate:todayIso(),
   days:[], editDayId:null, editCustId:null, previewIndex:0,
   notice:"", exporting:false, showSettings:false, confirmDeleteDay:null,
-  setupFormat:"new_member"
+  setupFormat:"new_member", photoTarget:0
 };
 function allCustomers(){ var out=[]; S.days.forEach(function(d){ out=out.concat(d.customers); }); return out; }
 function nextDate(){ return S.days.length ? addDays(S.days[S.days.length-1].date,1) : S.firstDate; }
@@ -307,7 +400,13 @@ function chromeHtml(c,date){
   h+=box(6.66,1.17,3.77,0.31,'<div style="font-weight:700;font-size:'+pt(11)+'">• Visit date: '+dateUpper(date)+"</div>");
   h+=picBoxHtml(6.69,1.42,"(Customer place of business)");
   h+=picBoxHtml(6.69,3.03,"(During visit)-with customer");
-  if(c.photo) h+=box(6.69,1.42,3.73,3.16,'<img class="photo" src="'+esc(c.photo)+'" alt="Foto visit '+esc(c.bizName||c.name||"customer")+'">');
+  ensurePhotos(c);
+  photoSlots(c).forEach(function(slot){
+    var p=c.photos[slot.index];
+    if(p) h+=box(slot.x,slot.y,slot.w,slot.h,
+      photoImgHtml(p,slot.w,slot.h,"Foto visit "+(c.bizName||c.name||"customer")),
+      "overflow:hidden;background:#fff;outline:1px solid #808080");
+  });
   h+=sectionLabel(6.59,4.63,3.82,"Customer Feedback");
   h+=box(6.69,5.0,3.73,2.32,'<div class="fbbox" style="font-size:'+pt(10)+'">'
     +(c.feedback?'<div class="fbtext">• '+esc(c.feedback)+"</div>":"")+"</div>");
@@ -506,11 +605,17 @@ function tableShape(x,y,colW,rowH,rows){
     +'<a:tblPr firstRow="0" bandRow="0"/>'
     +"<a:tblGrid>"+grid+"</a:tblGrid>"+trs+"</a:tbl></a:graphicData></a:graphic></p:graphicFrame>";
 }
-function pictureShape(relId,x,y,w,h){
+function pictureShape(relId,x,y,w,h,srcRect){
   var id=shapeId++;
+  var crop="";
+  if(srcRect){
+    function pct(v){ return Math.min(99999,Math.max(0,Math.round(v*100000))); }
+    crop='<a:srcRect l="'+pct(srcRect.l)+'" t="'+pct(srcRect.t)
+      +'" r="'+pct(srcRect.r)+'" b="'+pct(srcRect.b)+'"/>';
+  }
   return '<p:pic><p:nvPicPr><p:cNvPr id="'+id+'" name="Picture '+id+'"/>'
     +'<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>'
-    +'<p:blipFill><a:blip r:embed="'+relId+'"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>'
+    +'<p:blipFill><a:blip r:embed="'+relId+'"/>'+crop+'<a:stretch><a:fillRect/></a:stretch></p:blipFill>'
     +'<p:spPr><a:xfrm><a:off x="'+emu(x)+'" y="'+emu(y)+'"/><a:ext cx="'+emu(w)+'" cy="'+emu(h)+'"/></a:xfrm>'
     +'<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>';
 }
@@ -545,7 +650,10 @@ function logoWordmarkPptx(rels){
     : textShape(8.85,0.3,1.6,0.62,logoParas(13,"r"));
   return p+textShape(0.4,1.145,10.02,0.031,[{runs:[{text:""}]}],{fill:"156082"});
 }
-function chromePptx(c,date,photoRel,photoSize,logoRels){
+/* photoItems: [{rel,photo,slot}] — foto ditempatkan persis seperti
+   preview: frame = irisan rect foto dengan kotaknya, sisanya
+   dipotong lewat srcRect. Jadi crop di PPT = crop di preview. */
+function chromePptx(c,date,photoItems,logoRels){
   var p=[];
   p.push(textShape(0.4,0.4,10.02,0.68,[{runs:[{text:"Customer Visit",bold:true,size:36}]}]));
   p.push(logoWordmarkPptx(logoRels));
@@ -553,11 +661,15 @@ function chromePptx(c,date,photoRel,photoSize,logoRels){
   p.push(textShape(6.66,1.17,3.77,0.31,[{runs:[{text:"• Visit date: "+dateUpper(date),bold:true,size:11}]}]));
   p.push(tableShape(6.69,1.42,[3.73],[1.55],[[picCellPptx("(Customer place of business)")]]));
   p.push(tableShape(6.69,3.03,[3.73],[1.55],[[picCellPptx("(During visit)-with customer")]]));
-  if(photoRel&&photoSize&&photoSize.w>0){
-    var bw=3.73,bh=3.16,scale=Math.min(bw/photoSize.w,bh/photoSize.h);
-    var w=photoSize.w*scale,h=photoSize.h*scale;
-    p.push(pictureShape(photoRel,6.69+(bw-w)/2,1.42+(bh-h)/2,w,h));
-  }
+  (photoItems||[]).forEach(function(item){
+    var slot=item.slot, r=imgRect(item.photo,slot.w,slot.h);
+    var ix0=Math.max(0,r.dx), iy0=Math.max(0,r.dy);
+    var ix1=Math.min(slot.w,r.dx+r.W), iy1=Math.min(slot.h,r.dy+r.H);
+    if(ix1-ix0<=0.001||iy1-iy0<=0.001) return;
+    p.push(pictureShape(item.rel,slot.x+ix0,slot.y+iy0,ix1-ix0,iy1-iy0,{
+      l:(ix0-r.dx)/r.W, t:(iy0-r.dy)/r.H,
+      r:(r.dx+r.W-ix1)/r.W, b:(r.dy+r.H-iy1)/r.H}));
+  });
   p.push(textShape(6.59,4.63,3.82,0.4,[{runs:[{text:"• Customer Feedback",bold:true,size:14}]}]));
   p.push(tableShape(6.69,5.0,[3.73],[2.32],
     [[{text:c.feedback||"",size:10,anchor:"t",bullet:!!c.feedback}]]));
@@ -567,8 +679,8 @@ function ovalPptx(yes,rowY){
   return textShape(yes?4.63:5.65,rowY+0.03,0.41,0.24,[{runs:[{text:""}]}],
     {geom:"ellipse",line:"FF0000",lineW:28575});
 }
-function newMemberPptx(c,date,photoRel,photoSize,logoRels){
-  var p=[chromePptx(c,date,photoRel,photoSize,logoRels)];
+function newMemberPptx(c,date,photoItems,logoRels){
+  var p=[chromePptx(c,date,photoItems,logoRels)];
   var rowH=[0.32,0.24,0.25,0.39,0.27,0.24,0.35];
   var reasonLbl=plbl("Reason");
   reasonLbl.paras=[{align:"ctr",runs:[{text:"Reason",bold:true,size:10}]},
@@ -596,8 +708,8 @@ function newMemberPptx(c,date,photoRel,photoSize,logoRels){
   p.push(tableShape(0.42,5.71,[0.47,2.34,0.76,2.42],[0.26,0.29,0.26,0.26,0.26,0.27],od));
   return p.join("");
 }
-function reactivePptx(c,date,photoRel,photoSize,logoRels){
-  var p=[chromePptx(c,date,photoRel,photoSize,logoRels)];
+function reactivePptx(c,date,photoItems,logoRels){
+  var p=[chromePptx(c,date,photoItems,logoRels)];
   var rowH=[0.3,0.29,0.71,0.31,0.46,0.28];
   p.push(tableShape(0.4,1.45,PROFILE_COLS,rowH,[
     [plbl("Card No."),pval(c.cardNo),plbl("Name"),pval(c.name,{span:2}),pmerged()],
@@ -693,19 +805,24 @@ function buildPptx(){
       +textShape(0.54,1.88,10.1,2.72,
         [{align:"ctr",runs:[{text:"TANGGAL "+dateUpper(day.date),bold:true,size:36}]}],{anchor:"ctr"})});
     day.customers.forEach(function(c){
-      var photoRel=null, photoSize=null, rels=hasLogos?[
+      ensurePhotos(c);
+      var photoItems=[], rels=hasLogos?[
         rel("rId2","image","../media/logo-lotte-mart-small.png"),
         rel("rId3","image","../media/logo-lotte-grosir.png")]:[];
-      if(c.photo){
+      var nextRel=hasLogos?4:2;
+      photoSlots(c).forEach(function(slot){
+        var p=c.photos[slot.index];
+        if(!p) return;
         mediaCount++;
         var mediaName="image"+mediaCount+".jpg";
-        files.push({name:"ppt/media/"+mediaName,data:dataUrlBytes(c.photo)});
-        photoRel=hasLogos?"rId4":"rId2"; photoSize={w:c.photoW||3,h:c.photoH||4};
-        rels.push(rel(photoRel,"image","../media/"+mediaName));
-      }
+        files.push({name:"ppt/media/"+mediaName,data:dataUrlBytes(p.src)});
+        var relId="rId"+(nextRel++);
+        rels.push(rel(relId,"image","../media/"+mediaName));
+        photoItems.push({rel:relId,photo:p,slot:slot});
+      });
       slides.push({rels:rels,shapes:c.format==="reactive"
-        ? reactivePptx(c,day.date,photoRel,photoSize,wordRels)
-        : newMemberPptx(c,day.date,photoRel,photoSize,wordRels)});
+        ? reactivePptx(c,day.date,photoItems,wordRels)
+        : newMemberPptx(c,day.date,photoItems,wordRels)});
     });
   });
   var slideOverrides=slides.map(function(_,i){
@@ -803,7 +920,7 @@ function sharePptxNow(){
 }
 /* ---------- draft (file .json, termasuk foto) ---------- */
 function downloadDraft(){
-  var data={app:"laporan-kerja-se",version:1,label:S.label,owner:S.owner,
+  var data={app:"laporan-kerja-se",version:2,label:S.label,owner:S.owner,
     firstDate:S.firstDate,days:S.days};
   var blob=new Blob([JSON.stringify(data)],{type:"application/json"});
   var name="Draft_"+pptxFileName().replace(/\.pptx$/,".json");
@@ -826,8 +943,13 @@ function loadDraftFile(file){
           var base=emptyCustomer(i+1);
           for(var k in base){ if(c&&c[k]!==undefined&&k!=="id") base[k]=c[k]; }
           base.slot=i+1;
-          if(!(typeof base.photo==="string"&&/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(base.photo))){
-            base.photo=null; base.photoW=0; base.photoH=0;
+          ensurePhotos(base);
+          /* Draft lama (sebelum opsi 2 foto): satu foto utuh di
+             gabungan kotak — dipertahankan tampilannya (contain). */
+          if(!base.photos[0]&&c&&typeof c.photo==="string"){
+            base.photoMode=1;
+            base.photos[0]=normPhoto({src:c.photo,w:c.photoW,h:c.photoH,
+              fit:"contain",zoom:1,panX:0,panY:0});
           }
           return base;
         });
@@ -909,14 +1031,59 @@ function renderSetup(){
   app.innerHTML=html; bar.innerHTML=""; fitSlides();
 }
 
+function photoSectionHtml(c){
+  ensurePhotos(c);
+  var html='<section class="card stack" aria-label="Foto visit"><h2>Foto visit</h2>'
+  +segHtml("photo-mode",String(c.photoMode),[["1","1 Foto"],["2","2 Foto"]],true)
+  +'<p class="tiny dim">'
+  +(c.photoMode===2
+    ? "Foto pertama masuk kotak <b>Picture 1</b>, foto kedua masuk <b>Picture 2</b>. "
+    : "Satu foto otomatis memenuhi gabungan kotak <b>Picture 1+2</b>. ")
+  +"Foto diperbesar sampai kotaknya penuh tanpa jadi gepeng. Bagian yang terpotong "
+  +"bisa digeser lewat <b>Atur / Crop</b> — atau pilih <b>Utuh</b> di sana kalau "
+  +"keterangan foto tidak boleh terpotong.</p>"
+  +'<input class="hiddenfile" type="file" id="photoFile" accept="image/*" aria-label="Pilih foto visit">'
+  +'<div class="photoslots">';
+  photoSlots(c).forEach(function(slot){
+    var p=c.photos[slot.index];
+    html+="<div>"
+    +'<div class="slotlabel">'+esc(slot.label)
+    +'<span class="sub">'+esc(slot.sub)+"</span></div>"
+    +'<div class="slotpreview" style="aspect-ratio:'+slot.w+"/"+slot.h+'">';
+    if(p){
+      html+=photoImgHtml(p,slot.w,slot.h,"Foto "+slot.label);
+    }else{
+      html+='<button type="button" class="slotempty" data-act="pick-photo" data-slot="'+slot.index
+      +'" aria-label="Upload foto '+esc(slot.label)+'">🖼 Ketuk untuk upload foto'
+      +'<span class="sub">Otomatis mengikuti kotak '+esc(slot.label)+"</span></button>";
+    }
+    html+="</div>";
+    if(p){
+      html+='<div class="slotbtns">'
+      +'<button type="button" class="btn btn-blue btn-sm" data-act="crop-photo" data-slot="'+slot.index
+      +'" aria-label="Atur atau crop foto '+esc(slot.label)+'">✂️ Atur / Crop</button>'
+      +'<button type="button" class="btn btn-sm" data-act="pick-photo" data-slot="'+slot.index
+      +'" aria-label="Ganti foto '+esc(slot.label)+'">Ganti</button>'
+      +'<button type="button" class="btn btn-sm btn-danger" data-act="remove-photo" data-slot="'+slot.index
+      +'" aria-label="Hapus foto '+esc(slot.label)+'">Hapus</button>'
+      +"</div>";
+    }
+    html+="</div>";
+  });
+  return html+"</div></section>";
+}
 function custCard(day,c){
-  var thumb=c.photo
-    ? '<img class="thumb" src="'+esc(c.photo)+'" alt="">'
+  ensurePhotos(c);
+  var firstPhoto=c.photos[0]||c.photos[1];
+  var thumb=firstPhoto
+    ? '<img class="thumb" src="'+esc(firstPhoto.src)+'" alt="">'
     : '<span class="thumb thumb-empty" aria-hidden="true">📷</span>';
   var chips='<span class="pill '+(c.format==="reactive"?"pill-blue":"pill-red")+'">'
     +(c.format==="reactive"?"Reactive":"New Member")+"</span>";
   if(c.format==="new_member"&&isFilled(c)) chips+='<span class="pill pill-grey">'+esc(c.register)+"</span>";
   if(c.format==="reactive"&&c.cardNo) chips+='<span class="pill pill-grey">Card '+esc(c.cardNo)+"</span>";
+  var nPhoto=photoSlots(c).filter(function(s){return c.photos[s.index];}).length;
+  if(nPhoto) chips+='<span class="pill pill-grey">📷 '+nPhoto+" foto</span>";
   if(!isFilled(c)) chips+='<span class="pill pill-grey">Belum diisi</span>';
   return '<button type="button" class="cust" data-act="edit" data-day="'+day.id+'" data-cust="'+c.id+'" '
     +'aria-label="Isi customer '+c.slot+" tanggal "+esc(dateLong(day.date))
@@ -1024,13 +1191,7 @@ function renderEdit(){
   +'<div class="stack-lg" style="margin-top:16px">'
 
   /* foto */
-  +'<section class="card stack" aria-label="Foto visit"><h2>Foto visit</h2>'
-  +'<p class="tiny dim">Satu foto utuh masuk ke gabungan kotak Picture 1 &amp; 2, proporsi asli, keterangan foto tidak terpotong.</p>'
-  +'<input class="hiddenfile" type="file" id="photoFile" accept="image/*" aria-label="Pilih foto visit">'
-  +'<div class="row"><button type="button" class="btn btn-blue grow" data-act="pick-photo">'
-  +(c.photo?"🖼 Ganti foto":"🖼 Upload foto")+"</button>"
-  +(c.photo?'<button type="button" class="btn btn-danger" data-act="remove-photo" style="width:auto">Hapus</button>':"")
-  +"</div></section>"
+  +photoSectionHtml(c)
 
   /* profile */
   +'<section class="card stack" aria-label="Customer profile"><h2>Customer Profile</h2>';
@@ -1150,24 +1311,176 @@ function refreshEditPreview(){
 }
 function handlePhoto(file){
   var e=curEdit(); if(!file||!e) return;
+  var slotIndex=S.photoTarget===1?1:0;
   var url=URL.createObjectURL(file), img=new Image();
   img.onload=function(){
-    var max=1280, scale=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight));
+    /* Simpan cukup besar supaya hasil crop tetap tajam di PPT. */
+    var max=1600, scale=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight));
     var canvas=document.createElement("canvas");
     canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));
     canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
     var ctx=canvas.getContext("2d");
     ctx.fillStyle="#ffffff"; ctx.fillRect(0,0,canvas.width,canvas.height);
     ctx.drawImage(img,0,0,canvas.width,canvas.height);
-    e.c.photo=canvas.toDataURL("image/jpeg",0.82);
-    e.c.photoW=canvas.width; e.c.photoH=canvas.height;
+    ensurePhotos(e.c);
+    /* Auto-resize: langsung memenuhi kotaknya (cover, tengah). */
+    e.c.photos[slotIndex]={src:canvas.toDataURL("image/jpeg",0.85),
+      w:canvas.width,h:canvas.height,fit:"cover",zoom:1,panX:0,panY:0};
     URL.revokeObjectURL(url);
-    S.notice="Foto visit terpasang di slide customer "+e.c.slot+".";
+    var slot=photoSlots(e.c).filter(function(s){return s.index===slotIndex;})[0];
+    S.notice="Foto terpasang di "+(slot?slot.label:"Picture")
+      +" customer "+e.c.slot+", otomatis mengikuti kotaknya. "
+      +"Mau geser/zoom, ketuk Atur / Crop.";
     renderEdit();
   };
   img.onerror=function(){ URL.revokeObjectURL(url);
     S.notice="Foto gagal dibaca. Coba foto lain ya."; renderEdit(); };
   img.src=url;
+}
+
+/* ---------- editor Atur / Crop ----------
+   Stage berbentuk persis kotak Picture tujuan. Foto digeser dengan
+   jari/mouse, di-zoom dengan cubit atau slider. Yang disimpan hanya
+   penyesuaiannya (fit/zoom/geser); foto asli tetap utuh, jadi crop
+   bisa diubah lagi. Preview slide dan Export PPT memakai geometri
+   yang sama (imgRect), jadi hasilnya sama persis. */
+var cropState=null;
+function openCrop(slotIndex){
+  var e=curEdit(); if(!e) return;
+  ensurePhotos(e.c);
+  var photo=e.c.photos[slotIndex];
+  var slot=photoSlots(e.c).filter(function(s){return s.index===slotIndex;})[0];
+  if(!photo||!slot) return;
+  cropState={slotIndex:slotIndex,slot:slot,photo:photo,
+    adj:{fit:photo.fit,zoom:photo.zoom,panX:photo.panX,panY:photo.panY},
+    pointers:{},pinchDist:0,pinchZoom:1,lastX:0,lastY:0};
+  document.body.style.overflow="hidden";
+  var root=document.getElementById("cropRoot");
+  root.innerHTML='<div class="crop-overlay" role="dialog" aria-modal="true" '
+  +'aria-label="Atur foto '+esc(slot.label)+'"><div class="crop-sheet">'
+  +'<div class="row"><div class="grow"><h2>Atur foto — '+esc(slot.label)+"</h2>"
+  +'<p class="dim small">'+esc(slot.sub)
+  +". Geser foto dengan jari, cubit untuk zoom. Bingkai merah = kotak di slide.</p></div>"
+  +'<button type="button" class="iconbtn" data-act="crop-cancel" aria-label="Batal mengatur foto">✕</button></div>'
+  +'<div class="crop-stage" id="cropStage" style="aspect-ratio:'+slot.w+"/"+slot.h
+  +';max-width:min(100%,'+Math.round(58*slot.w/slot.h)+'vh)">'
+  +'<span id="cropImgWrap"></span><div class="crop-grid"></div></div>'
+  +'<div class="crop-tools">'
+  +'<button type="button" class="btn btn-sm" id="cropContain" data-act="crop-contain">Utuh</button>'
+  +'<button type="button" class="btn btn-sm" id="cropCover" data-act="crop-cover">Penuhi Kotak</button>'
+  +'<button type="button" class="btn btn-sm" data-act="crop-reset">Reset</button>'
+  +"</div>"
+  +'<label class="crop-zoom">Zoom '
+  +'<input type="range" id="cropZoom" min="50" max="300" step="1" aria-label="Zoom foto">'
+  +'<output id="cropZoomVal" for="cropZoom"></output></label>'
+  +'<p class="tiny dim"><b>Utuh</b>: seluruh foto tampil (mungkin ada sisa ruang putih). '
+  +"<b>Penuhi Kotak</b>: foto memenuhi kotak, bagian luar bingkai terpotong di slide &amp; PPT.</p>"
+  +'<div class="grid2" style="margin-top:12px">'
+  +'<button type="button" class="btn" data-act="crop-cancel">Batal</button>'
+  +'<button type="button" class="btn btn-red" data-act="crop-save">✓ Simpan</button>'
+  +"</div></div></div>";
+  var stage=document.getElementById("cropStage");
+  stage.addEventListener("pointerdown",cropPointerDown);
+  stage.addEventListener("pointermove",cropPointerMove);
+  stage.addEventListener("pointerup",cropPointerUp);
+  stage.addEventListener("pointercancel",cropPointerUp);
+  stage.addEventListener("wheel",function(ev){
+    ev.preventDefault();
+    if(!cropState) return;
+    cropState.adj.zoom=Math.min(3,Math.max(0.5,
+      cropState.adj.zoom*(ev.deltaY<0?1.08:0.93)));
+    updateCropStage();
+  },{passive:false});
+  var zoom=document.getElementById("cropZoom");
+  zoom.addEventListener("input",function(){
+    if(!cropState) return;
+    cropState.adj.zoom=(+zoom.value)/100;
+    updateCropStage(true);
+  });
+  updateCropStage();
+  var saveBtn=root.querySelector('[data-act="crop-save"]');
+  if(saveBtn) saveBtn.focus();
+}
+function updateCropStage(fromSlider){
+  if(!cropState) return;
+  var slot=cropState.slot, adj=cropState.adj;
+  /* Kunci geseran ke batas kotak, lalu simpan nilai terkuncinya. */
+  var r=imgRect(cropState.photo,slot.w,slot.h,adj);
+  adj.panX=r.panX; adj.panY=r.panY;
+  var wrap=document.getElementById("cropImgWrap");
+  if(wrap) wrap.innerHTML=photoImgHtml(cropState.photo,slot.w,slot.h,"",adj);
+  var zoom=document.getElementById("cropZoom");
+  if(zoom&&!fromSlider) zoom.value=Math.round(adj.zoom*100);
+  var out=document.getElementById("cropZoomVal");
+  if(out) out.textContent=Math.round(adj.zoom*100)+"%";
+  var bContain=document.getElementById("cropContain");
+  var bCover=document.getElementById("cropCover");
+  if(bContain) bContain.setAttribute("aria-pressed",String(adj.fit==="contain"&&adj.zoom===1));
+  if(bCover) bCover.setAttribute("aria-pressed",String(adj.fit==="cover"&&adj.zoom===1));
+  [bContain,bCover].forEach(function(b){
+    if(!b) return;
+    var on=b.getAttribute("aria-pressed")==="true";
+    b.classList.toggle("btn-blue",on);
+  });
+}
+function cropPointerDown(ev){
+  if(!cropState) return;
+  ev.preventDefault();
+  var stage=document.getElementById("cropStage");
+  if(stage&&stage.setPointerCapture){
+    try{ stage.setPointerCapture(ev.pointerId); }catch(err){}
+  }
+  cropState.pointers[ev.pointerId]={x:ev.clientX,y:ev.clientY};
+  cropState.lastX=ev.clientX; cropState.lastY=ev.clientY;
+  var pts=Object.keys(cropState.pointers).map(function(k){return cropState.pointers[k];});
+  if(pts.length===2){
+    cropState.pinchDist=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
+    cropState.pinchZoom=cropState.adj.zoom;
+  }
+}
+function cropPointerMove(ev){
+  if(!cropState||!cropState.pointers[ev.pointerId]) return;
+  ev.preventDefault();
+  cropState.pointers[ev.pointerId]={x:ev.clientX,y:ev.clientY};
+  var pts=Object.keys(cropState.pointers).map(function(k){return cropState.pointers[k];});
+  var stage=document.getElementById("cropStage");
+  if(pts.length===2&&cropState.pinchDist>0){
+    var dist=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
+    cropState.adj.zoom=Math.min(3,Math.max(0.5,
+      cropState.pinchZoom*dist/cropState.pinchDist));
+    cropState.lastX=(pts[0].x+pts[1].x)/2;
+    cropState.lastY=(pts[0].y+pts[1].y)/2;
+  }else if(pts.length===1&&stage&&stage.clientWidth){
+    cropState.adj.panX+=(ev.clientX-cropState.lastX)/stage.clientWidth;
+    cropState.adj.panY+=(ev.clientY-cropState.lastY)/stage.clientHeight;
+    cropState.lastX=ev.clientX; cropState.lastY=ev.clientY;
+  }
+  updateCropStage();
+}
+function cropPointerUp(ev){
+  if(!cropState) return;
+  delete cropState.pointers[ev.pointerId];
+  var pts=Object.keys(cropState.pointers).map(function(k){return cropState.pointers[k];});
+  if(pts.length===1){ cropState.lastX=pts[0].x; cropState.lastY=pts[0].y; }
+  cropState.pinchDist=0;
+}
+function closeCrop(){
+  cropState=null;
+  document.body.style.overflow="";
+  document.getElementById("cropRoot").innerHTML="";
+}
+function saveCrop(){
+  var e=curEdit(); if(!e||!cropState) { closeCrop(); return; }
+  var photo=e.c.photos[cropState.slotIndex];
+  if(photo){
+    photo.fit=cropState.adj.fit; photo.zoom=cropState.adj.zoom;
+    photo.panX=cropState.adj.panX; photo.panY=cropState.adj.panY;
+  }
+  var label=cropState.slot.label;
+  closeCrop();
+  S.notice="Crop foto "+label+" disimpan. Preview dan hasil Export PPT memakai potongan ini.";
+  var y=window.scrollY;
+  renderEdit(); window.scrollTo(0,y);
 }
 
 function renderPreview(){
@@ -1339,14 +1652,44 @@ document.addEventListener("click",function(ev){
     if(e4.c.format==="new_member"&&e4.c.register==="REFUSE") e4.c.reason=text;
     renderEdit();
   }
+  else if(act==="photo-mode"){
+    var e6=curEdit(); if(!e6) return;
+    var mode=btn.getAttribute("data-val")==="2"?2:1;
+    if(mode!==e6.c.photoMode){
+      e6.c.photoMode=mode;
+      S.notice=mode===2
+        ? "Mode 2 foto: foto pertama di Picture 1, foto kedua di Picture 2. Masing-masing otomatis mengikuti kotaknya."
+        : "Mode 1 foto: satu foto memenuhi gabungan kotak Picture 1+2.";
+    }
+    var y6=window.scrollY; renderEdit(); window.scrollTo(0,y6);
+  }
   else if(act==="pick-photo"){
-    var pf=document.getElementById("photoFile"); if(pf) pf.click();
+    S.photoTarget=+btn.getAttribute("data-slot")===1?1:0;
+    var pf=document.getElementById("photoFile");
+    if(pf){ pf.value=""; pf.click(); }
   }
   else if(act==="remove-photo"){
     var e5=curEdit(); if(!e5) return;
-    e5.c.photo=null; e5.c.photoW=0; e5.c.photoH=0;
-    S.notice="Foto dihapus dari slide."; renderEdit();
+    ensurePhotos(e5.c);
+    var slotIdx=+btn.getAttribute("data-slot")===1?1:0;
+    e5.c.photos[slotIdx]=null;
+    S.notice="Foto dihapus dari slide.";
+    var y5=window.scrollY; renderEdit(); window.scrollTo(0,y5);
   }
+  else if(act==="crop-photo"){
+    openCrop(+btn.getAttribute("data-slot")===1?1:0);
+  }
+  else if(act==="crop-contain"){
+    if(cropState){ cropState.adj={fit:"contain",zoom:1,panX:0,panY:0}; updateCropStage(); }
+  }
+  else if(act==="crop-cover"||act==="crop-reset"){
+    if(cropState){ cropState.adj={fit:"cover",zoom:1,panX:0,panY:0}; updateCropStage(); }
+  }
+  else if(act==="crop-cancel"){ closeCrop(); }
+  else if(act==="crop-save"){ saveCrop(); }
+});
+document.addEventListener("keydown",function(ev){
+  if(ev.key==="Escape"&&cropState) closeCrop();
 });
 render();
 </script>
