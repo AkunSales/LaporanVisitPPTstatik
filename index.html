@@ -80,8 +80,8 @@
   .chev{color:var(--dim);font-size:22px;flex:0 0 auto}
   .progress{height:8px;border-radius:99px;background:var(--surface2);overflow:hidden;margin-top:8px}
   .progress>div{height:100%;background:var(--red);border-radius:99px;transition:width .25s}
-  .dayhead{display:flex;align-items:center;gap:8px;margin:22px 0 10px}
-  .dayhead h2{flex:1;min-width:0}
+  .dayhead{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:22px 0 10px}
+  .dayhead h2{flex:1 1 100%;min-width:0}
   .iconbtn{flex:0 0 auto;width:44px;height:44px;border-radius:10px;border:1px solid var(--border);
     background:var(--surface);font-size:18px;display:flex;align-items:center;justify-content:center}
   .confirm{border:1px solid rgba(227,30,36,.45);background:rgba(227,30,36,.06);
@@ -295,11 +295,19 @@ var S = {
   view:"setup",            // setup | week | edit | preview
   label:"Week 1", owner:"", firstDate:todayIso(),
   days:[], editDayId:null, editCustId:null, previewIndex:0,
-  notice:"", exporting:false, showSettings:false, confirmDeleteDay:null,
+  notice:"", exporting:false, showSettings:false, confirmDeleteDay:null, editDateDayId:null,
   setupFormat:"new_member", photoTarget:0
 };
 function allCustomers(){ var out=[]; S.days.forEach(function(d){ out=out.concat(d.customers); }); return out; }
-function nextDate(){ return S.days.length ? addDays(S.days[S.days.length-1].date,1) : S.firstDate; }
+function nextDate(){
+  if(!S.days.length) return S.firstDate;
+  var latest=S.days.map(function(d){return d.date;}).sort().pop();
+  return addDays(latest,1);
+}
+function sortDays(){
+  S.days.sort(function(a,b){ return a.date<b.date?-1:(a.date>b.date?1:0); });
+  if(S.days.length) S.firstDate=S.days[0].date;
+}
 function totalSlides(){ return 1 + S.days.length + allCustomers().length; }
 function findDay(id){ return S.days.filter(function(d){return d.id===id;})[0]; }
 function findCust(day,id){ return day.customers.filter(function(c){return c.id===id;})[0]; }
@@ -311,12 +319,41 @@ function startReport(){
   S.notice="Hari pertama "+dateLong(S.firstDate)+" siap — 5 slide customer. Hari berikutnya tinggal tekan Tambah Hari.";
   render(); window.scrollTo(0,0);
 }
-function addDay(){
-  var d=nextDate();
-  S.days.push(newDay(d));
+function addDay(customDate){
+  var d=customDate||nextDate();
+  if(!d){
+    S.notice="Pilih tanggalnya dulu ya, baru tekan Tambah Hari Tanggal Ini.";
+    render(); window.scrollTo(0,0); return;
+  }
+  if(S.days.some(function(day){ return day.date===d; })){
+    S.notice="Tanggal "+dateLong(d)+" sudah ada di laporan ini. Pilih tanggal lain ya.";
+    render(); window.scrollTo(0,0); return;
+  }
+  var day=newDay(d);
+  S.days.push(day);
+  sortDays();
   S.notice="Hari "+dateLong(d)+" ditambah — 5 slide customer baru (total "+totalSlides()+" slide).";
   render();
-  var el=document.getElementById("day-"+S.days[S.days.length-1].id);
+  var el=document.getElementById("day-"+day.id);
+  if(el) el.scrollIntoView({behavior:"smooth",block:"start"});
+}
+function changeDayDate(dayId,newDate){
+  var day=findDay(dayId);
+  if(!day||!newDate) return;
+  if(S.days.some(function(d){ return d.id!==dayId&&d.date===newDate; })){
+    S.notice="Tanggal "+dateLong(newDate)+" sudah dipakai hari lain di laporan ini. Pilih tanggal lain ya.";
+    renderWeek();
+    var dup=document.getElementById("day-"+dayId);
+    if(dup) dup.scrollIntoView({behavior:"smooth",block:"start"});
+    return;
+  }
+  day.date=newDate;
+  sortDays();
+  S.editDateDayId=null;
+  S.notice="Tanggal hari ini diganti jadi "+dateLong(newDate)
+    +". Isi customer-nya tetap, slide pembatas dan visit date ikut berubah.";
+  renderWeek();
+  var el=document.getElementById("day-"+dayId);
   if(el) el.scrollIntoView({behavior:"smooth",block:"start"});
 }
 function shiftFirstDay(newFirst){
@@ -1011,7 +1048,8 @@ function renderSetup(){
   +'<button type="button" class="btn btn-red" data-act="start" style="font-size:18px;padding:15px">'
   +'Mulai — buat hari pertama (5 slide)</button>'
   +'<p class="tiny dim">Sesudah itu, hari berikutnya cukup tekan <b>Tambah Hari</b>: tanggalnya lanjut sendiri '
-  +'(mis. 7 Desember → 8 Desember) dan langsung nambah 5 slide customer.</p>'
+  +'(mis. 7 Desember → 8 Desember) dan langsung nambah 5 slide customer. '
+  +'Kalau tanggalnya loncat (mis. 1, 2, lalu 4), ada opsi <b>Pilih tanggal lain</b> di dekat tombol Tambah Hari.</p>'
   +"</section>"
   +'<section class="card stack" aria-label="Buka draft">'
   +'<h2>Sudah punya draft?</h2>'
@@ -1093,6 +1131,20 @@ function custCard(day,c){
     +'<span class="chev" aria-hidden="true">›</span></button>';
 }
 
+/* Opsi tanggal loncat: selalu tampil di dekat tombol Tambah Hari,
+   bukan disembunyikan di pengaturan. */
+function customDateHtml(suffix){
+  var id="customDate-"+suffix;
+  return '<div class="stack" style="gap:8px">'
+  +'<p class="small" style="font-weight:800">Tanggalnya loncat? Pilih tanggal lain</p>'
+  +'<p class="dim small">Misalnya masuk tanggal 1, 2, lalu langsung 4 karena tanggal 3 libur: '
+  +'pilih tanggal 4 di sini, lalu tekan tombolnya.</p>'
+  +fieldHtml("Tanggal hari berikutnya",
+    '<input class="inp" type="date" id="'+id+'" aria-label="Pilih tanggal lain untuk hari berikutnya" value="'
+    +esc(nextDate())+'">')
+  +'<button type="button" class="btn" data-act="add-day-custom" data-input="'+id+'">'
+  +'＋ Tambah Hari Tanggal Ini (5 slide)</button></div>';
+}
 function renderWeek(){
   var all=allCustomers(), filled=all.filter(isFilled).length;
   var period=periodLabel(S.days.map(function(d){return d.date;}));
@@ -1121,6 +1173,7 @@ function renderWeek(){
   +'<button type="button" class="btn btn-blue" data-act="add-day" style="font-size:17px;padding:15px" '
   +'aria-label="Tambah hari berikutnya, '+esc(dateLong(nextDate()))+', 5 slide customer">'
   +'＋ Tambah Hari — '+esc(dateLong(nextDate()))+" (5 slide)</button>"
+  +'<section class="card" aria-label="Tambah hari dengan tanggal lain">'+customDateHtml("top")+"</section>"
   +'<div class="grid-export">'
   +'<button type="button" class="btn btn-red" data-act="export">⬇ Export PPT (.pptx)</button>'
   +'<button type="button" class="btn" data-act="share" style="width:auto">Kirim</button></div>'
@@ -1135,11 +1188,27 @@ function renderWeek(){
     html+='<section id="day-'+day.id+'" aria-label="Visit '+esc(dateLong(day.date))+'">'
     +'<div class="dayhead"><h2>'+esc(dateLong(day.date))+"</h2>"
     +'<span class="pill pill-grey">'+f+'/5 terisi</span>'
+    +'<button type="button" class="btn btn-sm" data-act="toggle-day-date" data-day="'+day.id
+      +'" aria-expanded="'+(S.editDateDayId===day.id)
+      +'" aria-label="Ganti tanggal hari '+esc(dateLong(day.date))+'">📅 Ganti tanggal</button>'
     +(S.days.length>1
       ? '<button type="button" class="iconbtn" data-act="ask-delete-day" data-day="'+day.id
         +'" aria-label="Hapus hari '+esc(dateLong(day.date))+'">🗑</button>' : "")
     +"</div>"
     +'<p class="tiny dim" style="margin:-4px 0 10px">Slide pembatas: TANGGAL '+esc(dateUpper(day.date))+"</p>";
+    if(S.editDateDayId===day.id){
+      html+='<section class="card stack" style="margin-bottom:10px" aria-label="Ganti tanggal hari ini">'
+      +'<h3>Ganti tanggal hari ini</h3>'
+      +'<p class="dim small">Isi 5 customer di hari ini tidak hilang. Slide pembatas dan visit date '
+      +'otomatis mengikuti tanggal baru.</p>'
+      +fieldHtml("Tanggal baru",
+        '<input class="inp" type="date" id="dayDate-'+day.id
+        +'" aria-label="Tanggal baru untuk hari ini" value="'+esc(day.date)+'">')
+      +'<div class="grid2">'
+      +'<button type="button" class="btn" data-act="cancel-day-date">Batal</button>'
+      +'<button type="button" class="btn btn-blue" data-act="save-day-date" data-day="'+day.id+'">Simpan tanggal</button>'
+      +"</div></section>";
+    }
     if(S.confirmDeleteDay===day.id){
       html+='<div class="confirm"><p class="small" style="font-weight:700">Hapus hari '
       +esc(dateLong(day.date))+' dan 5 customer-nya?</p>'
@@ -1158,7 +1227,8 @@ function renderWeek(){
   +'<p class="dim small">Sekali tekan langsung nambah slide pembatas <b>TANGGAL '
   +esc(dateUpper(nextDate()))+'</b> + 5 slide customer.</p>'
   +'<button type="button" class="btn btn-blue" data-act="add-day" style="font-size:17px;padding:15px">'
-  +'＋ Tambah Hari — '+esc(dateLong(nextDate()))+" (5 slide)</button></section>"
+  +'＋ Tambah Hari — '+esc(dateLong(nextDate()))+" (5 slide)</button>"
+  +'<div style="border-top:1px solid var(--border);padding-top:12px">'+customDateHtml("bottom")+"</div></section>"
   +'<div style="margin-top:22px"><button type="button" class="btn-ghost btn-danger" data-act="new-report">'
   +'Mulai laporan baru (isian sekarang dibuang)</button></div>';
 
@@ -1588,6 +1658,22 @@ document.addEventListener("click",function(ev){
   }
   else if(act==="open-draft"){ document.getElementById("draftFile").click(); }
   else if(act==="add-day"){ addDay(); }
+  else if(act==="add-day-custom"){
+    var cd=document.getElementById(btn.getAttribute("data-input"));
+    addDay(cd?cd.value:"");
+  }
+  else if(act==="toggle-day-date"){
+    var did=+btn.getAttribute("data-day");
+    S.editDateDayId=S.editDateDayId===did?null:did;
+    renderWeek();
+  }
+  else if(act==="cancel-day-date"){ S.editDateDayId=null; renderWeek(); }
+  else if(act==="save-day-date"){
+    var sid=+btn.getAttribute("data-day");
+    var sd=document.getElementById("dayDate-"+sid);
+    if(sd&&sd.value) changeDayDate(sid,sd.value);
+    else { S.notice="Pilih tanggal barunya dulu ya."; renderWeek(); }
+  }
   else if(act==="export"){ exportPptx(); }
   else if(act==="share"){ sharePptx(); }
   else if(act==="draft"){ downloadDraft(); }
@@ -1611,12 +1697,13 @@ document.addEventListener("click",function(ev){
     var id=+btn.getAttribute("data-day");
     S.days=S.days.filter(function(d){return d.id!==id;});
     S.confirmDeleteDay=null;
+    if(S.editDateDayId===id) S.editDateDayId=null;
     if(S.days.length) S.firstDate=S.days[0].date;
     S.notice="Hari dihapus. Sekarang "+S.days.length+" hari, "+totalSlides()+" slide.";
     renderWeek();
   }
   else if(act==="new-report"){
-    S.days=[]; S.view="setup"; S.showSettings=false;
+    S.days=[]; S.view="setup"; S.showSettings=false; S.editDateDayId=null;
     S.notice="Mulai laporan baru. Atur hari pertama lagi ya.";
     render(); window.scrollTo(0,0);
   }
