@@ -613,8 +613,13 @@ function textShape(x,y,w,h,paras,opts){
 }
 var LABEL_FILL="E8E8E8";
 function cellXml(cell){
+  /* Border sel: lnL/lnR/lnT/lnB ADALAH elemen garisnya sendiri
+     (CT_LineProperties) — isinya langsung solidFill, BUKAN dibungkus
+     <a:ln> lagi. Bentuk terbungkus diabaikan PowerPoint sehingga
+     garis tabel hilang, walau LibreOffice tetap menggambarnya. */
   var borders=["lnL","lnR","lnT","lnB"].map(function(side){
-    return "<a:"+side+'><a:ln w="6350"><a:solidFill><a:srgbClr val="808080"/></a:solidFill></a:ln></a:'+side+">";
+    return "<a:"+side+' w="9525" cap="flat"><a:solidFill><a:srgbClr val="808080"/></a:solidFill>'
+      +'<a:prstDash val="solid"/></a:'+side+">";
   }).join("");
   var fill=cell.fill?'<a:solidFill><a:srgbClr val="'+cell.fill+'"/></a:solidFill>':"";
   var attrs=(cell.span?' gridSpan="'+cell.span+'"':"")+(cell.rowSpan?' rowSpan="'+cell.rowSpan+'"':"")
